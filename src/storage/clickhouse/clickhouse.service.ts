@@ -71,7 +71,6 @@ import migration_000009_pending_consolidations from './migrations/migration_0000
 import migration_000010_block_payload from './migrations/migration_000010_block_payload';
 
 const PING_TIMEOUT_MS = 1000;
-// Rows per event-loop yield while streaming an epoch's summary into ClickHouse
 const WRITE_BATCH_SIZE = 1000;
 
 @Injectable()
