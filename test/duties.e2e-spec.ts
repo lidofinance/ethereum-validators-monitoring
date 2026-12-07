@@ -7,6 +7,7 @@ import { Test } from '@nestjs/testing';
 import { ConfigModule } from 'common/config';
 import { PrometheusModule } from 'common/prometheus/prometheus.module';
 import { ClickhouseService } from 'storage';
+import { SUMMARY_COLUMNS } from 'storage/clickhouse/clickhouse.rows';
 import { RegistryModule, RegistryService } from 'validators-registry';
 
 import { allSettled } from '../src/common/functions/allSettled';
@@ -102,6 +103,7 @@ describe('Duties', () => {
 
   let epochNumber, stateSlot;
   let summaryToSave = [];
+  const inserted: Record<string, string> = {};
 
   process.env['DB_HOST'] = 'http://localhost'; // stub to avoid lib validator
   const keysMap = new Map();
@@ -139,10 +141,16 @@ describe('Duties', () => {
     clickhouseService = moduleRef.get(ClickhouseService);
     validatorsRegistryService.updateKeysRegistry = updateKeysRegistryMock;
     validatorsRegistryService.getOperatorKey = getOperatorKeyMock;
-    // stub writing to db
+    // Stub writing to db. insert resolves and reads the request body to the end, as the client does: the body is
+    // a stream now, and a stub that neither returns a promise nor drains it would stall a write of any size.
     Object.defineProperty(clickhouseService, 'db', {
       value: {
-        insert: () => [],
+        insert: async ({ table, values }) => {
+          const name = String(table).split(' ')[0];
+          let body = '';
+          for await (const chunk of values) body += chunk;
+          inserted[name] = (inserted[name] ?? '') + body;
+        },
         query: () => {
           return {
             json: () => [],
@@ -186,6 +194,22 @@ describe('Duties', () => {
       );
       expect(toSaveTestedProposer).toBeDefined();
       expect(toSaveTestedProposer).toEqual(testProposerMember.performance_summary);
+    });
+
+    it('rows written to the summary table should carry the tested validators performance info', () => {
+      const rows = inserted['validators_summary'].split('\n').filter(Boolean);
+      expect(rows).toHaveLength(summaryToSave.length);
+      // TabSeparated carries no field names, so the value of a column is only right if it sits in the right place.
+      const columns = SUMMARY_COLUMNS as readonly string[];
+      const tsv = (value: unknown) => (value == null ? '\\N' : typeof value === 'boolean' ? (value ? '1' : '0') : String(value));
+      for (const member of testValidators) {
+        const fields = rows.map((row) => row.split('\t')).find((row) => row[columns.indexOf('val_id')] == String(member.index));
+        expect(fields).toHaveLength(columns.length);
+        for (const [column, value] of Object.entries(member.performance_summary)) {
+          if (!columns.includes(column)) continue; // val_pubkey is written to validators_index, not here
+          expect([column, fields[columns.indexOf(column)]]).toEqual([column, tsv(value)]);
+        }
+      }
     });
   });
 });
