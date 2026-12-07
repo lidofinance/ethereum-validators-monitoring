@@ -60,17 +60,7 @@ import {
   ValidatorsStatusBaseStats,
   WithdrawalsStats,
 } from './clickhouse.types';
-import migration_000000_summary from './migrations/migration_000000_summary';
-import migration_000001_indexes from './migrations/migration_000001_indexes';
-import migration_000002_rewards from './migrations/migration_000002_rewards';
-import migration_000003_epoch_meta from './migrations/migration_000003_epoch_meta';
-import migration_000004_epoch_processing from './migrations/migration_000004_epoch_processing';
-import migration_000005_withdrawals from './migrations/migration_000005_withdrawals';
-import migration_000006_stuck_validators from './migrations/migration_000006_stuck_validators';
-import migration_000007_module_id from './migrations/migration_000007_module_id';
-import migration_000008_last_not_missed_slot from './migrations/migration_000008_last_not_missed_slot';
-import migration_000009_pending_consolidations from './migrations/migration_000009_pending_consolidations';
-import migration_000010_block_payload from './migrations/migration_000010_block_payload';
+import { migrationsSql } from './migrations';
 
 const PING_TIMEOUT_MS = 1000;
 const WRITE_BATCH_SIZE = 1000;
@@ -341,27 +331,13 @@ export class ClickhouseService implements OnModuleInit {
 
   public async migrate(): Promise<void> {
     this.logger.log('Running migrations');
-    // Table engine is resolved once and applied to every table created below.
+    // Table engine is resolved once and applied to every table the migrations create.
     // The replicated variant is declared without arguments: the replica path then comes from the database, when it runs
     // the `Replicated` engine, or from the server's default_replica_path / default_replica_name. Replication itself is
     // configured outside this app.
     const engine = this.config.get('DB_CLICKHOUSE_REPLICATED') ? 'ReplicatedReplacingMergeTree()' : 'ReplacingMergeTree()';
     this.logger.log(`Using ClickHouse table engine [${engine}]`);
-    const migrations: (string | ((engine: string) => string))[] = [
-      migration_000000_summary,
-      migration_000001_indexes,
-      migration_000002_rewards,
-      migration_000003_epoch_meta,
-      migration_000004_epoch_processing,
-      migration_000005_withdrawals,
-      migration_000006_stuck_validators,
-      migration_000007_module_id,
-      migration_000008_last_not_missed_slot,
-      migration_000009_pending_consolidations,
-      migration_000010_block_payload,
-    ];
-    for (const migration of migrations) {
-      const query = typeof migration === 'function' ? migration(engine) : migration;
+    for (const query of migrationsSql(engine)) {
       await this.db.exec({ query });
     }
   }

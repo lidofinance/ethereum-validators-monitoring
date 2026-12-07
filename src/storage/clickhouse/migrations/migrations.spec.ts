@@ -1,33 +1,18 @@
-import migration_000000_summary from './migration_000000_summary';
-import migration_000001_indexes from './migration_000001_indexes';
-import migration_000002_rewards from './migration_000002_rewards';
-import migration_000003_epoch_meta from './migration_000003_epoch_meta';
-import migration_000004_epoch_processing from './migration_000004_epoch_processing';
-import migration_000005_withdrawals from './migration_000005_withdrawals';
-import migration_000006_stuck_validators from './migration_000006_stuck_validators';
-import migration_000007_module_id from './migration_000007_module_id';
-import migration_000008_last_not_missed_slot from './migration_000008_last_not_missed_slot';
-import migration_000009_pending_consolidations from './migration_000009_pending_consolidations';
-import migration_000010_block_payload from './migration_000010_block_payload';
+import { MIGRATIONS } from './index';
 
 const PLAIN_ENGINE = 'ReplacingMergeTree()';
 const REPLICATED_ENGINE = 'ReplicatedReplacingMergeTree()';
 
-const builders: Record<string, (engine: string) => string> = {
-  migration_000000_summary,
-  migration_000001_indexes,
-  migration_000003_epoch_meta,
-  migration_000004_epoch_processing,
-  migration_000009_pending_consolidations,
-};
+/** Sorted out of the list the service runs, so a new migration arrives here on its own. */
+const builders = Object.fromEntries(Object.entries(MIGRATIONS).filter(([, migration]) => typeof migration === 'function')) as Record<
+  string,
+  (engine: string) => string
+>;
 
-const plainMigrations: Record<string, string> = {
-  migration_000002_rewards,
-  migration_000005_withdrawals,
-  migration_000006_stuck_validators,
-  migration_000007_module_id,
-  migration_000008_last_not_missed_slot,
-  migration_000010_block_payload,
+/** The SQL of every migration, engine-parameterized or not, under the name it is written as. */
+const sqlOf = (name: string): string => {
+  const migration = MIGRATIONS[name];
+  return typeof migration === 'function' ? migration(PLAIN_ENGINE) : migration;
 };
 
 /**
@@ -119,6 +104,21 @@ const structuralClausesOf = (sql: string): string[] =>
     .filter((line) => /^(ORDER BY|PARTITION BY|INDEX |TTL )/.test(line));
 
 describe('clickhouse migrations', () => {
+  describe('the list the service runs', () => {
+    it('takes the engine as a parameter exactly where a table is created', () => {
+      const parameterized = Object.keys(MIGRATIONS).filter((name) => typeof MIGRATIONS[name] === 'function');
+      const createsATable = Object.keys(MIGRATIONS).filter((name) => /\bENGINE\s*=/.test(sqlOf(name)));
+
+      // A CREATE TABLE written as plain SQL would nail the engine down and ignore DB_CLICKHOUSE_REPLICATED
+      expect(parameterized).toEqual(createsATable);
+    });
+
+    it('has a fixture here for every engine-parameterized migration', () => {
+      // Without this a migration added to the list gets none of the tests below, which is what they are for
+      expect(Object.keys(builders).sort()).toEqual(Object.keys(expectedPlainSql).sort());
+    });
+  });
+
   describe('default (non-replicated) engine', () => {
     it.each(Object.keys(builders))('%s reproduces the original SQL byte for byte', (name) => {
       expect(builders[name](PLAIN_ENGINE)).toBe(expectedPlainSql[name]);
@@ -141,12 +141,6 @@ describe('clickhouse migrations', () => {
 
     it.each(Object.keys(builders))('%s keeps ORDER BY / PARTITION BY / INDEX definitions intact', (name) => {
       expect(structuralClausesOf(builders[name](REPLICATED_ENGINE))).toEqual(structuralClausesOf(expectedPlainSql[name]));
-    });
-  });
-
-  describe('ALTER-only migrations', () => {
-    it.each(Object.keys(plainMigrations))('%s stays a plain string', (name) => {
-      expect(typeof plainMigrations[name]).toBe('string');
     });
   });
 });

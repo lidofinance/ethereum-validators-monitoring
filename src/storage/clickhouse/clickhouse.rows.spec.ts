@@ -2,12 +2,7 @@ import { ValStatus } from 'common/types/types';
 import { ValidatorDutySummary } from 'duty/summary';
 
 import { INDEX_COLUMNS, SUMMARY_COLUMNS, indexRow, summaryRow, tsvEscape } from './clickhouse.rows';
-import migration_000000_summary from './migrations/migration_000000_summary';
-import migration_000002_rewards from './migrations/migration_000002_rewards';
-import migration_000005_withdrawals from './migrations/migration_000005_withdrawals';
-import migration_000006_stuck_validators from './migrations/migration_000006_stuck_validators';
-import migration_000007_module_id from './migrations/migration_000007_module_id';
-import migration_000010_block_payload from './migrations/migration_000010_block_payload';
+import { migrationsSql } from './migrations';
 
 /** A row read back as the column list names it. */
 const fields = (row: string, columns: readonly string[]): Record<string, string> => {
@@ -140,17 +135,14 @@ describe('summaryRow', () => {
   });
 
   it('never leaves a summary field out of the column list', () => {
-    // The columns every migration leaves on the table, so a migration that adds one fails here until it is written
-    const sql = [
-      migration_000000_summary('ReplacingMergeTree()'),
-      migration_000002_rewards,
-      migration_000005_withdrawals,
-      migration_000006_stuck_validators,
-      migration_000007_module_id,
-      migration_000010_block_payload,
-    ].join('\n');
-    const created = [...sql.matchAll(/^\s*"(\w+)"\s+\w/gm)].map((m) => m[1]);
-    const added = [...sql.matchAll(/ADD COLUMN IF NOT EXISTS (\w+)/g)].map((m) => m[1]);
+    // Taken from the migrations the service runs rather than from a list of its own: a migration that adds a
+    // column to the table reaches this test by itself and fails it until SUMMARY_COLUMNS names the column too.
+    // One that drops a column fails it as well, which is the point: either way the row writer has to be read.
+    const statements = migrationsSql('ReplacingMergeTree()').filter((sql) =>
+      /^\s*(?:CREATE TABLE IF NOT EXISTS|ALTER TABLE)\s+validators_summary\b/m.test(sql),
+    );
+    const created = statements.flatMap((sql) => [...sql.matchAll(/^\s*"(\w+)"\s+\w/gm)].map((m) => m[1]));
+    const added = statements.flatMap((sql) => [...sql.matchAll(/ADD COLUMN IF NOT EXISTS (\w+)/g)].map((m) => m[1]));
 
     expect([...created, ...added].sort()).toEqual([...SUMMARY_COLUMNS].sort());
   });
