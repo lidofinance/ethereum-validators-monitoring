@@ -41,6 +41,8 @@ import {
   validatorsCountByConditionProposeQuery,
   validatorsCountWithSyncParticipationByConditionLastNEpochQuery,
 } from './clickhouse.constants';
+import { INDEX_COLUMNS, SUMMARY_COLUMNS, indexRow, summaryRow } from './clickhouse.rows';
+import { RowSink } from './clickhouse.sink';
 import {
   AvgChainRewardsStats,
   EpochProcessingState,
@@ -72,6 +74,8 @@ import migration_000010_block_payload from './migrations/migration_000010_block_
 
 const PING_TIMEOUT_MS = 1000;
 const WRITE_BATCH_SIZE = 1000;
+// Rows are handed to the socket in chunks of about this size instead of one write per row
+const WRITE_CHUNK_BYTES = 256 * 1024;
 
 @Injectable()
 export class ClickhouseService implements OnModuleInit {
@@ -204,66 +208,56 @@ export class ClickhouseService implements OnModuleInit {
     const indexedUpTo = await this.getIndexedUpTo();
     let newIndexedUpTo = indexedUpTo;
 
-    const runWriteTasks = (stream: Readable): Promise<any>[] => {
-      const indexes = this.retry(async () =>
-        this.db.insert({
-          table: 'validators_index',
-          values: stream.pipe(
-            new Transform({
-              transform(chunk, encoding, callback) {
-                // The registry only grows and an index never changes its pubkey, so every row up to
-                // the highest stored index is already there
-                if (chunk.val_id <= indexedUpTo) return callback();
-                newIndexedUpTo = Math.max(newIndexedUpTo, chunk.val_id);
-                callback(null, { val_id: chunk.val_id, val_pubkey: chunk.val_pubkey });
-              },
-              objectMode: true,
-            }),
-          ),
-          format: 'JSONEachRow',
-        }),
-      );
-
-      const summaries = this.retry(async () =>
-        this.db.insert({
-          table: 'validators_summary',
-          values: stream.pipe(
-            new Transform({
-              transform(chunk, encoding, callback) {
-                callback(null, {
-                  ...chunk,
-                  val_balance: chunk.val_balance.toString(),
-                  val_effective_balance: chunk.val_effective_balance.toString(),
-                  val_balance_withdrawn: chunk.val_balance_withdrawn?.toString(),
-                  propose_earned_reward: chunk.propose_earned_reward?.toString(),
-                  propose_missed_reward: chunk.propose_missed_reward?.toString(),
-                  propose_penalty: chunk.propose_penalty?.toString(),
-                  sync_meta: undefined,
-                  val_pubkey: undefined,
-                });
-              },
-              objectMode: true,
-            }),
-          ),
-          format: 'JSONEachRow',
-        }),
-      );
-
-      return [indexes, summaries];
+    const summaries = new RowSink(WRITE_CHUNK_BYTES);
+    const indexes = new RowSink(WRITE_CHUNK_BYTES);
+    // Not wrapped in retry(): a request body is a stream read once, so a second attempt would send an empty body
+    // and store an epoch with no rows in it. A failed write fails the epoch, which is then processed again whole.
+    const writes = [
+      this.db.insert({
+        table: `validators_summary (${SUMMARY_COLUMNS.join(', ')})`,
+        values: summaries.stream,
+        format: 'TabSeparated',
+      }),
+      this.db.insert({
+        table: `validators_index (${INDEX_COLUMNS.join(', ')})`,
+        values: indexes.stream,
+        format: 'TabSeparated',
+      }),
+    ];
+    // Whichever insert fails first releases the loop below instead of leaving it waiting for a drain
+    const stop = (error: Error) => {
+      summaries.fail(error);
+      indexes.fail(error);
     };
+    writes.forEach((write) => write.catch(stop));
 
-    await allSettled(
-      runWriteTasks(
-        chain([
-          Readable.from(summary, { objectMode: true, autoDestroy: true }),
-          batch({ batchSize: WRITE_BATCH_SIZE }),
-          async (batch) => {
-            await unblock();
-            return batch;
-          },
-        ]),
-      ),
-    );
+    try {
+      let written = 0;
+      for (const validator of summary) {
+        // The registry only grows and an index never changes its pubkey, so every row up to the highest stored
+        // index is already there
+        if (validator.val_id > indexedUpTo) {
+          newIndexedUpTo = Math.max(newIndexedUpTo, validator.val_id);
+          indexes.push(indexRow(validator));
+        }
+        summaries.push(summaryRow(validator));
+        if (++written % WRITE_BATCH_SIZE === 0) {
+          await summaries.flush();
+          await indexes.flush();
+          await unblock();
+        }
+      }
+      await summaries.end();
+      await indexes.end();
+    } catch (error) {
+      // Close both requests, or the one that is still healthy holds its socket until the server times it out.
+      // Destroyed without a reason: the reason is this error, and it is thrown rather than put on a stream.
+      summaries.stream.destroy();
+      indexes.stream.destroy();
+      throw error;
+    }
+
+    await allSettled(writes);
     this.indexedUpTo = newIndexedUpTo;
   }
 
