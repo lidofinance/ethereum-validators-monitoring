@@ -30,7 +30,10 @@ WORKDIR /app
 COPY --from=building /app/dist ./dist
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY ./package.json ./
-RUN mkdir -p ./docker/validators/ && chown -R node:node ./docker/validators/
+# npm and corepack ship with the base image and are not used at runtime; yarn stays for start:prod.
+RUN mkdir -p ./docker/validators/ && chown -R node:node ./docker/validators/ \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 USER node
 
