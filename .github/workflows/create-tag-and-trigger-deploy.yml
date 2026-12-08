@@ -44,19 +44,3 @@ jobs:
     secrets: inherit
     with:
       tag: ${{ needs.bump.outputs.tag }}
-
-  k8s-prod-build:
-    needs: bump
-    name: Start the k8s production build
-    if: "contains(github.event.head_commit.message, 'chore(release)')"
-    runs-on: ubuntu-24.04
-    # The release above is created with GITHUB_TOKEN, which does not fire run_on_release.yaml.
-    permissions:
-      actions: write
-    steps:
-      - name: Dispatch ci-prod-k8s.yml from main
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.bump.outputs.tag }}
-        run: gh workflow run ci-prod-k8s.yml --ref main -f tag="$RELEASE_TAG"

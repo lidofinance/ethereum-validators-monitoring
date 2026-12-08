@@ -2,8 +2,8 @@ name: Build and push ethereum-validators-monitoring to production
 
 run-name: Build and push ethereum-validators-monitoring:${{ inputs.tag }} to production
 
-# Started on a published release (create-tag-and-trigger-deploy.yml or run_on_release.yaml);
-# can be run by hand for an existing release tag.
+# Run by hand after a release: create-tag-and-trigger-deploy.yml makes it with GITHUB_TOKEN,
+# which does not fire run_on_release.yaml.
 on:
   workflow_dispatch:
     inputs:
