@@ -71,6 +71,7 @@ import migration_000009_pending_consolidations from './migrations/migration_0000
 import migration_000010_block_payload from './migrations/migration_000010_block_payload';
 
 const PING_TIMEOUT_MS = 1000;
+const WRITE_BATCH_SIZE = 1000;
 
 @Injectable()
 export class ClickhouseService implements OnModuleInit {
@@ -79,6 +80,8 @@ export class ClickhouseService implements OnModuleInit {
   private readonly minBackoff: number;
   private readonly maxBackoff: number;
   private readonly retry: ReturnType<typeof retrier>;
+  // Highest val_id already in validators_index; read from the table on the first write
+  private indexedUpTo: number | undefined;
 
   private async select<T>(query: string): Promise<T> {
     return await (await this.retry(async () => await this.db.query({ query, format: 'JSONEachRow' }))).json<T>();
@@ -112,6 +115,35 @@ export class ClickhouseService implements OnModuleInit {
 
   public async onModuleInit(): Promise<void> {
     await this.retry(async () => await this.migrate());
+  }
+
+  /**
+   * Sets DB_SUMMARY_TTL_DAYS as the TTL of `validators_summary`, the one table that grows with the whole network.
+   * The migrations create it without one, so a recreated database gets it here rather than by hand.
+   */
+  public async applySummaryTtl(genesisTime: number): Promise<void> {
+    const days = this.config.get('DB_SUMMARY_TTL_DAYS');
+    if (!days) return;
+
+    const epochSeconds = this.config.get('CHAIN_SLOT_TIME_SECONDS') * this.config.get('FETCH_INTERVAL_SLOTS');
+    const ttl = `toDateTime(${genesisTime} + epoch * ${epochSeconds}) + toIntervalDay(${days})`;
+    // Compared in the server's own formatting: MODIFY TTL recalculates it in every part of the table, so it
+    // runs only when the TTL actually changes, not on every start.
+    const [{ expected, engine }] = await this.select<{ expected: string; engine: string }[]>(`
+      SELECT
+        substring(formatQuerySingleLine('SELECT ${ttl}'), 8) AS expected,
+        engine_full AS engine
+      FROM system.tables
+      WHERE database = currentDatabase() AND name = 'validators_summary'
+    `);
+    if (!engine.includes('ttl_only_drop_parts = 1')) {
+      // Expired days go as whole parts instead of being rewritten row by row.
+      await this.retry(async () => await this.db.exec({ query: 'ALTER TABLE validators_summary MODIFY SETTING ttl_only_drop_parts = 1' }));
+    }
+    if (engine.match(/ TTL (.+?)(?: SETTINGS |$)/)?.[1] !== expected) {
+      await this.retry(async () => await this.db.exec({ query: `ALTER TABLE validators_summary MODIFY TTL ${ttl}` }));
+      this.logger.log(`validators_summary TTL set to ${days} days`);
+    }
   }
 
   /** Not through select(): its retrier backs off for up to two minutes, and the client's own
@@ -159,8 +191,19 @@ export class ClickhouseService implements OnModuleInit {
     return { slot: 0 };
   }
 
+  private async getIndexedUpTo(): Promise<number> {
+    if (this.indexedUpTo === undefined) {
+      const [row] = await this.select<{ rows: string; max: string }[]>('SELECT count() AS rows, max(val_id) AS max FROM validators_index');
+      this.indexedUpTo = Number(row?.rows ?? 0) > 0 ? Number(row.max) : -1;
+    }
+    return this.indexedUpTo;
+  }
+
   @TrackTask('write-summary')
   public async writeSummary(summary: IterableIterator<ValidatorDutySummary>): Promise<void> {
+    const indexedUpTo = await this.getIndexedUpTo();
+    let newIndexedUpTo = indexedUpTo;
+
     const runWriteTasks = (stream: Readable): Promise<any>[] => {
       const indexes = this.retry(async () =>
         this.db.insert({
@@ -168,6 +211,10 @@ export class ClickhouseService implements OnModuleInit {
           values: stream.pipe(
             new Transform({
               transform(chunk, encoding, callback) {
+                // The registry only grows and an index never changes its pubkey, so every row up to
+                // the highest stored index is already there
+                if (chunk.val_id <= indexedUpTo) return callback();
+                newIndexedUpTo = Math.max(newIndexedUpTo, chunk.val_id);
                 callback(null, { val_id: chunk.val_id, val_pubkey: chunk.val_pubkey });
               },
               objectMode: true,
@@ -209,7 +256,7 @@ export class ClickhouseService implements OnModuleInit {
       runWriteTasks(
         chain([
           Readable.from(summary, { objectMode: true, autoDestroy: true }),
-          batch({ batchSize: 100 }),
+          batch({ batchSize: WRITE_BATCH_SIZE }),
           async (batch) => {
             await unblock();
             return batch;
@@ -217,6 +264,7 @@ export class ClickhouseService implements OnModuleInit {
         ]),
       ),
     );
+    this.indexedUpTo = newIndexedUpTo;
   }
 
   @TrackTask('write-pending-consolidations')
@@ -244,7 +292,7 @@ export class ClickhouseService implements OnModuleInit {
     await runWriteTask(
       chain([
         Readable.from(consolidations, { objectMode: true, autoDestroy: true }),
-        batch({ batchSize: 100 }),
+        batch({ batchSize: WRITE_BATCH_SIZE }),
         async (batch) => {
           await unblock();
           return batch;
