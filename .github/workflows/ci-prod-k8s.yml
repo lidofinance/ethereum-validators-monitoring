@@ -1,0 +1,50 @@
+name: Build and push ethereum-validators-monitoring to production
+
+run-name: Build and push ethereum-validators-monitoring:${{ inputs.tag }} to production
+
+# Started on a published release (create-tag-and-trigger-deploy.yml or run_on_release.yaml);
+# can be run by hand for an existing release tag.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  release-tag:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+
+    steps:
+      - name: Validate release tag
+        id: release
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release tag must use stable SemVer such as v1.2.3 or 1.2.3"
+            exit 1
+          fi
+
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
+  build-and-push:
+    needs: release-tag
+    permissions:
+      contents: read
+    # @main until the DevOps rollout settles, then a reviewed commit SHA.
+    uses: lidofinance/actions/.github/workflows/k8s-build-push-harbor.yml@main
+    with:
+      target: prod
+      tag: ${{ needs.release-tag.outputs.tag }}
+      harbor_project: team-vroom
+      image: ethereum-validators-monitoring
+    secrets: inherit
