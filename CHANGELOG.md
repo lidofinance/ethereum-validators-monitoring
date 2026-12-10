@@ -1,4 +1,23 @@
-# [4.13.0](https://github.com/lidofinance/ethereum-validators-monitoring/compare/4.12.0...4.13.0) (2026-11-12)
+# [4.14.0](https://github.com/lidofinance/ethereum-validators-monitoring/compare/4.13.0...4.14.0) (2026-12-10)
+
+
+### Bug Fixes
+
+* **VROOM-790:** drop npm from the runtime image to clear the cross-spawn CRITICAL ([9d7cc5a](https://github.com/lidofinance/ethereum-validators-monitoring/commit/9d7cc5af447c77069c37cc0c1b25ed574ba6daac))
+
+
+### Features
+
+* **VROOM-790:** the indexer sets the validators_summary TTL ([bbc8f3f](https://github.com/lidofinance/ethereum-validators-monitoring/commit/bbc8f3f54db4dc60d7ca6889097a2aef96455a8a))
+
+
+### Performance Improvements
+
+* **VROOM-657:** write only new validator indexes each epoch ([6133576](https://github.com/lidofinance/ethereum-validators-monitoring/commit/613357641e8337107c177645ec20396a02a53e76))
+
+
+
+# [4.13.0](https://github.com/lidofinance/ethereum-validators-monitoring/compare/4.12.0...4.13.0) (2026-11-13)
 
 
 ### Bug Fixes
@@ -310,26 +329,6 @@
 * skip validation of `START_EPOCH` env variable ([a5c354e](https://github.com/lidofinance/ethereum-validators-monitoring/commit/a5c354e45092b9887ddd53b19544f20827043969))
 * temporarily increase space size ([bb9e421](https://github.com/lidofinance/ethereum-validators-monitoring/commit/bb9e421fb5d4063193ea63c1e4ff5450d9e9fbac))
 * validate `START_EPOCH` in all environments ([fe4b1a4](https://github.com/lidofinance/ethereum-validators-monitoring/commit/fe4b1a437c0ea90562b80f5193805daa0451cf0c))
-
-
-
-# [4.5.0](https://github.com/lidofinance/ethereum-validators-monitoring/compare/4.4.0...4.5.0) (2023-07-25)
-
-
-### Bug Fixes
-
-* import ([f896663](https://github.com/lidofinance/ethereum-validators-monitoring/commit/f896663c23f7b18003a36f3b533eac13c27053d6))
-* rename ([3996e23](https://github.com/lidofinance/ethereum-validators-monitoring/commit/3996e23b33755353a4d57b3ad9da94c762b8cb71))
-* undefined operators for metrics ([3f6bd9e](https://github.com/lidofinance/ethereum-validators-monitoring/commit/3f6bd9eb680f4e2c7b616723f1a35134cf492811))
-* unused module init ([#182](https://github.com/lidofinance/ethereum-validators-monitoring/issues/182)) ([7f02522](https://github.com/lidofinance/ethereum-validators-monitoring/commit/7f0252273ebd8a39e84dba25250a28f1a26e0c93))
-* use batch and one stream ([9f10e7e](https://github.com/lidofinance/ethereum-validators-monitoring/commit/9f10e7e712d9db8c6784924597f88c46d1de81ea))
-
-
-### Features
-
-* `head` working mode ([71fb8a8](https://github.com/lidofinance/ethereum-validators-monitoring/commit/71fb8a8c212dfdeeee97999f59cee8bfe311e900))
-* README ([51e113e](https://github.com/lidofinance/ethereum-validators-monitoring/commit/51e113ef838371c145724a61cc2a9aa192894824))
-* speed up writing to db ([9441c0b](https://github.com/lidofinance/ethereum-validators-monitoring/commit/9441c0bffe91535a9018c573d848ef4f799304e2))
 
 
 
