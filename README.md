@@ -242,9 +242,9 @@ because the file is replaced by a rename.
 * **Required:** false
 * **Default:** 10
 ---
-`SHUTDOWN_TIMEOUT_IN_SECONDS` - How long a shutdown waits for the epoch in flight before exiting anyway. Keep it below
-the deployment's termination grace period. An epoch that does not finish in time is redone on the next start. A restart
-the process asks for itself after a rotation is forced five seconds past this budget.
+`SHUTDOWN_TIMEOUT_IN_SECONDS` - How long a shutdown waits for the epoch in flight before exiting anyway. An epoch that
+does not finish in time is redone on the next start. The exit is forced five seconds past this budget, so keep it more
+than five seconds below the deployment's termination grace period.
 * **Required:** false
 * **Default:** 25
 ---

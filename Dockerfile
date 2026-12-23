@@ -1,4 +1,4 @@
-FROM node:22.23.4-alpine AS building
+FROM docker.io/lidofinance/dhi-node:22.23.4-alpine3.24-dev@sha256:8840eb40aa600f407b0fd5f9d9f3cd6de6258498170223f690bf3ec5b80c5155 AS building
 
 WORKDIR /app
 
@@ -7,11 +7,13 @@ RUN yarn install --frozen-lockfile --non-interactive
 
 COPY ./tsconfig*.json ./
 COPY ./src ./src
-RUN yarn build
+# docker/validators is for the sqlite cache when no volume is mounted. It is created here because
+# the runtime image has no shell.
+RUN yarn build && mkdir -p ./docker/validators
 
 # Its own stage so that editing src does not reinstall production dependencies: this install is
 # keyed on the manifests alone, while the build stage's is invalidated by every source change.
-FROM node:22.23.4-alpine AS prod-deps
+FROM docker.io/lidofinance/dhi-node:22.23.4-alpine3.24-dev@sha256:8840eb40aa600f407b0fd5f9d9f3cd6de6258498170223f690bf3ec5b80c5155 AS prod-deps
 
 WORKDIR /app
 
@@ -23,23 +25,22 @@ RUN yarn install --frozen-lockfile --non-interactive --production \
   && npm prune --omit=dev --legacy-peer-deps \
   && yarn cache clean
 
-FROM node:22.23.4-alpine
+# The runtime image has no shell, package manager, yarn or wget: node is started directly and is
+# PID 1 (see src/early-exit.ts).
+FROM docker.io/lidofinance/dhi-node:22.23.4-alpine3.24@sha256:bf093d36170680e8a6b6efe2f40120f908435042c4d4dbfcc24683ee5854af16
 
 WORKDIR /app
 
 COPY --from=building /app/dist ./dist
 COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=building --chown=1000:1000 /app/docker/validators ./docker/validators
 COPY ./package.json ./
-# npm and corepack ship with the base image and are not used at runtime; yarn stays for start:prod.
-RUN mkdir -p ./docker/validators/ && chown -R node:node ./docker/validators/ \
-  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
-    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+COPY docker/healthcheck.js ./docker/
 
-USER node
+# By number, so runAsNonRoot can be checked.
+USER 1000:1000
 
-HEALTHCHECK --interval=60s --timeout=10s --retries=3 \
-  CMD sh -c "wget -nv -t1 --spider http://localhost:$HTTP_PORT/health" || exit 1
+HEALTHCHECK --interval=60s --timeout=10s --retries=3 CMD ["node", "docker/healthcheck.js"]
 
-# Through yarn on purpose: APP_NAME reads npm_package_name, and it is what prefixes every metric
-# name. Started as `node dist/src/main`, the process comes up with the prefix missing.
-CMD ["yarn", "start:prod"]
+# The same heap limit as start:prod in package.json.
+CMD ["node", "--max-old-space-size=8192", "dist/src/main"]

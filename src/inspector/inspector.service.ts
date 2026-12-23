@@ -54,9 +54,10 @@ export class InspectorService implements OnModuleInit, OnModuleDestroy, BeforeAp
   /**
    * Wait for the epoch in flight, bounded by SHUTDOWN_TIMEOUT_IN_SECONDS.
    *
-   * Nest re-raises the signal as soon as its hooks return, so this is the only point where an exit
-   * can be delayed at all. The bound is lower than an epoch takes: what the wait buys is that no new
-   * epoch starts and a write already running finishes, and a cut one is redone on the next start.
+   * The process exits as soon as app.close() returns, so this is where the exit is delayed. The
+   * handler in main.ts gives the whole shutdown a few seconds more than this wait. The bound is lower
+   * than an epoch takes: what the wait buys is that no new epoch starts and a write already running
+   * finishes, and a cut one is redone on the next start.
    */
   public async beforeApplicationShutdown(): Promise<void> {
     if (!this.loop) return;
