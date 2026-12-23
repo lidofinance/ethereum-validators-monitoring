@@ -98,37 +98,23 @@ describe('SecretsService', () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('DB_PASSWORD'));
   });
 
-  it('forces the exit when the graceful shutdown does not finish, since nothing else bounds a self-restart', () => {
-    jest.useFakeTimers();
-    // The real requestRestart is what is under test, so the signal and the exit it ends in are the
-    // things stubbed — for the whole test, since the exit happens on a timer.
+  it('restarts by signalling itself, so the shutdown is the one a pod deletion runs', () => {
     const kill = jest.spyOn(process, 'kill').mockImplementation((() => true) as any);
-    const exit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as any);
 
     try {
       write({ CL_API_URLS: 'http://cl:5052' });
       logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
       prometheus = { secretsReloads: { inc: jest.fn() }, secretsFileMtime: { set: jest.fn() } };
-      const config = {
-        get: (key: string) => (key === 'SECRETS_FILE_PATH' ? path : key === 'SHUTDOWN_TIMEOUT_IN_SECONDS' ? 25 : 10),
-      };
+      const config = { get: (key: string) => (key === 'SECRETS_FILE_PATH' ? path : 10) };
       const service = new SecretsService(logger as any, config as any, prometheus as any);
       service.onModuleInit();
 
       (service as any).apply({ CL_API_URLS: 'http://cl-new:5052' });
 
+      expect(kill).toHaveBeenCalledTimes(1);
       expect(kill).toHaveBeenCalledWith(process.pid, 'SIGTERM');
-      expect(exit).not.toHaveBeenCalled();
-
-      // The graceful path had its budget and a margin on top; after that the restart is not optional.
-      jest.advanceTimersByTime(30_000);
-
-      expect(exit).toHaveBeenCalledWith(1);
-      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Shutdown did not finish'));
     } finally {
-      jest.useRealTimers();
       kill.mockRestore();
-      exit.mockRestore();
     }
   });
 });

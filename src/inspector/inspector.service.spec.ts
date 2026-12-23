@@ -1,8 +1,8 @@
 import { InspectorService } from './inspector.service';
 
 /**
- * The loop body is replaced, because what is under test is the shutdown sequence around it: Nest
- * re-raises the signal as soon as its hooks return, so a flag nothing waits for buys nothing.
+ * The loop body is replaced, because what is under test is the shutdown sequence around it: the
+ * process exits as soon as the hooks return, so a flag nothing waits for buys nothing.
  */
 class TestInspectorService extends InspectorService {
   public entered = false;
